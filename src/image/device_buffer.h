@@ -25,17 +25,17 @@ namespace cuda {
         DeviceBuffer();
         ~DeviceBuffer();
         // Allocate a device buffer of given size
-        int alloc(size_t size);
+        [[nodiscard]] int alloc(size_t size);
         // Free any resources owned
-        int freeMem();
+        [[nodiscard]] int freeMem();
         // Synchronously upload a given host buffer to the device
-        int upload(void* host, size_t size);
+        [[nodiscard]] int upload(void* host, size_t size);
         // Upload a given host buffer to the device ASYNCHRONOUSLY
-        int uploadAsync(void* host, size_t size, CUstream stream);
+        [[nodiscard]] int uploadAsync(void* host, size_t size, CUstream stream);
         //Download a device buffer into the given host pointer. Pointer MUST point to a large enough buffer!
-        int download(void* host) const;
+        [[nodiscard]] int download(void* host) const;
         // Download buffer from the device ASYNCHRONOUSLY
-        int downloadAsync(void* host, CUstream stream) const;
+        [[nodiscard]] int downloadAsync(void* host, CUstream stream) const;
         // Returns the device pointer associated with this DeviceBuffer
         const void* get() const { return buffer; }
         // Returns the device pointer associated with this DeviceBuffer not const

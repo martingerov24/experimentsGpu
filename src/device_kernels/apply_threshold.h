@@ -1,14 +1,14 @@
+#pragma once
 #include "cuda_implementation.h"
-#include "cuda_image.h"
 
-namespace supreme { namespace cuda {
+namespace cuda {
     struct ApplyThreshold : public CudaImplementation {
     public:
         ApplyThreshold(OptionsCuda options);
 
         int run(
-            const supreme::cuda::DeviceBuffer& input,
-            supreme::cuda::DeviceBuffer& output,
+            const cuda::DeviceBuffer& input,
+            cuda::DeviceBuffer& output,
             float threshold,
             CUstream& cuStream
         );
@@ -19,4 +19,3 @@ namespace supreme { namespace cuda {
         OptionsCuda options;
     };
 } // namespace cuda
-} // namespace supreme

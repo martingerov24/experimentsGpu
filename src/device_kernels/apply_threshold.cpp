@@ -1,21 +1,20 @@
 #include "apply_threshold.h"
-#include "error_checking.h"
+#include "error_handling.h"
 #include "trace.h"
 #include <cstring>
 #define THREADS_PER_BLOCK 256
-using namespace supreme;
-using namespace supreme::cuda;
+using namespace cuda;
 
 ApplyThreshold::ApplyThreshold(OptionsCuda options)
 : CudaImplementation()
 , options(std::move(options)) {
     int err = program.init(device, this->options.kernelFile, "kernelApplyTheshold");
-    SUPREME_CHECK_NO_RET(SupremeErrorType::DEFAULT, err, "Could not init program: kernelApplyTheshold");
+    PRINT_ERROR_NO_RET(ErrorType::DEFAULT, err, "Could not init program: kernelApplyTheshold");
 }
 
 int ApplyThreshold::run(
-    const supreme::cuda::DeviceBuffer& input,
-    supreme::cuda::DeviceBuffer& output,
+    const cuda::DeviceBuffer& input,
+    cuda::DeviceBuffer& output,
     float threshold,
     CUstream& cuStream
 ) {
@@ -27,7 +26,7 @@ int ApplyThreshold::run(
     size_t size = input.getSize();
     void* args[] = { &src, &dest, &size, &threshold };
     CUresult cudaStatus = cuLaunchKernel(program.getFunction(), blocksPerGrid, 1, 1, THREADS_PER_BLOCK, 1, 1, 0, cuStream, args, nullptr);
-    SUPREME_CHECK(SupremeErrorType::CUDA, cudaStatus, "Could not launch program: kernelApplyTheshold");
+    RETURN_IF_ERROR(ErrorType::CUDA, cudaStatus, "Could not launch program: kernelApplyTheshold");
     return cudaStatus;
 }
 

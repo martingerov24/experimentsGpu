@@ -79,7 +79,7 @@ int DeviceBuffer::alloc(size_t size) {
         RETURN_IF_ERROR(ErrorType::CUDA, err, "cuMemAlloc");
     }
     this->size = size;
-    return err;
+    return EC_SUCCESS;
 }
 
 int DeviceBuffer::upload(void* host, size_t size) {
@@ -98,7 +98,7 @@ int DeviceBuffer::uploadAsync(void* host, size_t size, CUstream stream) {
     }
 
     RETURN_IF_ERROR(ErrorType::CUDA, err, "cuMemcpyHtoD");
-    return err;
+    return EC_SUCCESS;
 }
 
 int DeviceBuffer::download(void* host) const {
@@ -115,7 +115,7 @@ int DeviceBuffer::downloadAsync(void* host, CUstream stream) const {
     }
 
     RETURN_IF_ERROR(ErrorType::CUDA, err, "cuMemcpyDtoH");
-    return err;
+    return EC_SUCCESS;
 }
 
 int DeviceBuffer::freeMem() {
@@ -129,5 +129,5 @@ int DeviceBuffer::freeMem() {
         buffer = NULL;
         size = 0;
     }
-    return err;
+    return EC_SUCCESS;
 }

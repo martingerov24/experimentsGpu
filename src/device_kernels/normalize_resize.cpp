@@ -3,7 +3,7 @@
 #include "trace.h"
 
 #include <spdlog/spdlog.h>
-#include "error_checking.h"
+#include "error_handling.h"
 #include "constants.h"
 
 #define THREADS_PER_BLOCK_X 16
@@ -51,31 +51,31 @@ NormalizeAndResize::NormalizeAndResize(const char* kernelFile) noexcept
 : CudaImplementation() {
     makeCurrent();
     int err = program.init(device, kernelFile, "cropNormalizeResize");
-    SUPREME_CHECK_NO_RET(SupremeErrorType::DEFAULT, err, "Could not init program: CropNormalizeAndResize");
+    PRINT_ERROR_NO_RET(ErrorType::DEFAULT, err, "Could not init program: CropNormalizeAndResize");
 }
 
 int NormalizeAndResize::run(
     const void* eglImage,
-    supreme::cuda::DeviceBuffer& output,
+    cuda::DeviceBuffer& output,
     ParamsNormalizeAndResize& params,
     CUstream& cuStream
 ) {
     CPUPROF_SCOPE("vpi", "CropNormalizeAndResize");
     void* dest = output.get();
-    const size_t expectedSize = supreme::RGB_CHANNEL_COUNT * params.outputWidth * params.outputHeight * sizeof(float);
+    const size_t expectedSize = constants::RGB_CHANNEL_COUNT * params.outputWidth * params.outputHeight * sizeof(float);
     if (output.getSize() != expectedSize) {
         spdlog::error("Output buffer is not allocated with the expected size");
-        return SUPREME_FAILURE;
+        return EC_SUCCESS;
     }
     const int blocksPerGridX = (params.outputWidth + THREADS_PER_BLOCK_X - 1) / THREADS_PER_BLOCK_X;
     const int blocksPerGridY = (params.outputHeight + THREADS_PER_BLOCK_Y - 1) / THREADS_PER_BLOCK_Y;
 
     int resultDef = device.makeCurrent();
-    SUPREME_CHECK(SupremeErrorType::DEFAULT, resultDef, "makeCurrent");
+    RETURN_IF_ERROR(ErrorType::DEFAULT, resultDef, "makeCurrent");
 
     EglCudaInteropRaii eglInterop;
     resultDef = eglInterop.init(eglImage);
-    SUPREME_CHECK(SupremeErrorType::DEFAULT, resultDef, "Could not init EglCudaInteropRaii");
+    RETURN_IF_ERROR(ErrorType::DEFAULT, resultDef, "Could not init EglCudaInteropRaii");
 
     void* args[] = {
         &eglInterop.devicePtr,
@@ -93,10 +93,10 @@ int NormalizeAndResize::run(
     };
 
     CUresult cudaStatus = cuLaunchKernel(program.getFunction(), blocksPerGridX, blocksPerGridY, 1, THREADS_PER_BLOCK_X, THREADS_PER_BLOCK_Y, 1, 0, cuStream, args, nullptr);
-    SUPREME_CHECK(SupremeErrorType::CUDA, cudaStatus, "Could not launch program: CropNormalizeAndResize");
+    RETURN_IF_ERROR(ErrorType::CUDA, cudaStatus, "Could not launch program: CropNormalizeAndResize");
 
     cudaStatus = cuStreamSynchronize(cuStream);
-    SUPREME_CHECK(SupremeErrorType::CUDA, cudaStatus, "Could not synchronize stream: CropNormalizeAndResize");
+    RETURN_IF_ERROR(ErrorType::CUDA, cudaStatus, "Could not synchronize stream: CropNormalizeAndResize");
     return cudaStatus;
 }
 

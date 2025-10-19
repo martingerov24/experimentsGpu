@@ -5,7 +5,7 @@
 #include <mutex>
 #include <cudaEGL.h>
 
-namespace supreme { namespace cuda {
+namespace cuda {
     CUstream createCudaStreamOrExit();
     //Parameters
     struct Params {
@@ -50,12 +50,41 @@ namespace supreme { namespace cuda {
         int maxThreads;
     };
 
+    enum class ArrayViewType {
+        NONE,
+        SURFACE,
+        TEXTURE
+    };
+
+    struct NvmmArrayView {
+        CUarray arrayObj = nullptr;
+        CUsurfObject surfObj = 0;
+        CUtexObject texObj = 0;
+    };
+
+    struct NvmmEglResourceRaii {
+    public:
+        NvmmEglResourceRaii() = default;
+        [[nodiscard]] int init(
+            void* eglImage,
+            ArrayViewType type = ArrayViewType::TEXTURE
+        );
+        [[nodiscard]] int freeMem();
+        ~NvmmEglResourceRaii();
+    public:
+        CUgraphicsResource res = nullptr;
+        NvmmArrayView arrayView;
+        CUeglFrame egl{};
+        ArrayViewType type = ArrayViewType::NONE;
+        int planes = 0;
+    };
+
     struct EglCudaInteropRaii {
     public:
         EglCudaInteropRaii() = default;
+        [[nodiscard]] int init(const void* eglImage);
+        [[nodiscard]] int freeMem();
         ~EglCudaInteropRaii();
-        int init(const void* eglImage);
-        int freeMem();
     public:
         CUgraphicsResource pResource = nullptr;
         CUdeviceptr devicePtr;
@@ -83,9 +112,9 @@ namespace supreme { namespace cuda {
         //set CUfunction
         ///@param filename is the ptx associated with the function you want to run
         ///@param funcitonName is the function to invoke form the file
-        int init(Device& device, const char* filename, const char* funcitonName);
+        [[nodiscard]] int init(Device& device, const char* filename, const char* funcitonName);
         //Delete the CUmodule
-        int freeMem();
+        [[nodiscard]] int freeMem();
         ~DeviceProgram() { freeMem(); }
     private:
         CUmodule program;  //< Handle to the compiled DeviceProgram
@@ -121,7 +150,7 @@ namespace supreme { namespace cuda {
         //handle of CUdevice as non const
         CUdevice& getHandle() { return handle; }
         //make the context current, or create a new one
-        int makeCurrent();
+        [[nodiscard]] int makeCurrent();
         //returns the max threads that can be ran on device
         int getMaxThreads() const { return maxThreads; }
     private:
@@ -143,7 +172,7 @@ namespace supreme { namespace cuda {
      * @return Reference to the requested Device.
      * @throw std::runtime_error if no CUDA devices are available.
      */
-    supreme::cuda::Device& getDevice(int device = 0);
+    cuda::Device& getDevice(int device = 0);
     // Main GPU management class. A singleton class. You cannot create it explicitly
     // In order to obtain an instance of it you need to call the getInstance() method
     // It is responsible for initializing, deinitializing the GPU devices.
@@ -153,7 +182,7 @@ namespace supreme { namespace cuda {
         // The only way to obtain an instance of an object is through this method
         static DeviceManager& getInstance(int emulation=0);
         // Frees all resources held by the instance
-        int deinit();
+        [[nodiscard]] int deinit();
         // Destructor. Should call deinit();
         ~DeviceManager();
         // Return a const reference to the device with given index. Caller MUST ensure that the index is less than numDevices!
@@ -165,21 +194,20 @@ namespace supreme { namespace cuda {
         // @param deviceIndex The index of the device that we are querying
         // @param devInfo A container where the device data will be populated
         // @returns 0 on success
-        int getDeviceInfo(int deviceIndex, supreme::cuda::Device &devInfo);
+        int getDeviceInfo(int deviceIndex, cuda::Device &devInfo);
         // Queries the system for GPU devices, sets the numDevices member accordingly, populates the devices list
         // @returns 0 on success
-        int init(int emulation);
+        [[nodiscard]] int init(int emulation);
         // Check whether the GPU manager has successfully been initialized.
         // returns 1 if the init() method has already been called
         int isInitialized() const { return initialized; }
         int initialized;                 //< A flag to tell us whether the class methods are safe to be called.
         int numDevices;                  //< The number of devices in the system. Populated by init()
-        std::vector<supreme::cuda::Device> devices;     //< An array containing per-device information
+        std::vector<cuda::Device> devices;     //< An array containing per-device information
         DeviceManager();                               //< Private constructor. We don't want anyone to create objects of this type.
         DeviceManager(DeviceManager const&) = delete;  //< Remove copy constructor. We don't want anyone to copy objects of this type.
         void operator=(DeviceManager const&) = delete; //< Remove operator=. We don't want anyone to copy objects of this type.
         std::mutex mtx;
     };
 } // namespace cuda
-} // namespace supreme
 

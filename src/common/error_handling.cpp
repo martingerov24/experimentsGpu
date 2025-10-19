@@ -39,5 +39,5 @@ int errorCheck(StatusType status, const char* file, int line, const char* func, 
     }
 }
 
-template int errorCheck<SupremeErrorType::CUDA, CUresult>(CUresult status, const char* file, int line, const char* func, const char* msg);
+template int errorCheck<ErrorType::CUDA, CUresult>(CUresult status, const char* file, int line, const char* func, const char* msg);
 template int errorCheck<ErrorType::DEFAULT, int>(int status, const char* file, int line, const char* func, const char* msg);

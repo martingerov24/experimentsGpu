@@ -2,13 +2,12 @@
 #include <memory>
 #include <string>
 #include <vector>
-#include "cuda_image.h"
 #include "device_manager.h"
 #include "device_buffer.h"
 #include <memory>
 #include "cuda.h"
 
-namespace supreme { namespace cuda {
+namespace cuda {
     /// OptionsCuda is a struct that contains the configuration options for creating BaseCuda structures.
     /// OptionsCuda itsef is not used anywhere, It is used as a base class for Options Letterbox, OptionsDisparityToDepth etc.
 
@@ -37,4 +36,3 @@ namespace supreme { namespace cuda {
         Device& device; ///< Reference to the CUDA device used for operations.
     };
 } // namespace cuda
-} // namespace supreme

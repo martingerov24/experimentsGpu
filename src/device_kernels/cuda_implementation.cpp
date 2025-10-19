@@ -1,14 +1,13 @@
 #include "cuda_implementation.h"
 #include <cassert>
 #include <stdexcept>
-#include "error_checking.h"
+#include "error_handling.h"
 
-using namespace supreme;
-using namespace supreme::cuda;
+using namespace cuda;
 
 OptionsCuda::OptionsCuda(const char* kernelFile) {
     if (kernelFile == nullptr) {
-        SUPREME_CHECK_NO_RET(SupremeErrorType::DEFAULT, SUPREME_FAILURE, "Kernel fil cannot be null");
+        PRINT_ERROR_NO_RET(ErrorType::DEFAULT, EC_FAILURE, "Kernel fil cannot be null");
         assert(kernelFile != nullptr);
     }
     this->kernelFile = kernelFile;

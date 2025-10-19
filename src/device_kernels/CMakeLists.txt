@@ -1,6 +1,5 @@
-set(CMAKE_CUDA_ARCHITECTURES 50)
+set(CMAKE_CUDA_ARCHITECTURES 80)
 #@CONFIGURATION
-set(CUDA_PATH /usr/local/cuda-10.2/)
 set(kernel_folder ${CMAKE_CURRENT_SOURCE_DIR}/kernels)
 set(kernel_names "letterbox" "base64enc" "disparity_to_depth" "extract_z_channel" "to_grayscale" "normalize" "apply_threshold")
 #~@CONFIGURATION
@@ -17,9 +16,11 @@ if(DEFINED kernel_folder AND NOT kernel_folder STREQUAL "")
             -m64
             --use_fast_math
             -cudart static
+            --std=c++17
+            --expt-relaxed-constexpr
             --gpu-architecture=compute_${CMAKE_CUDA_ARCHITECTURES}
             --gpu-code=sm_${CMAKE_CUDA_ARCHITECTURES},compute_${CMAKE_CUDA_ARCHITECTURES}
-            -O4
+            -O3
         )
         foreach(kernel IN LISTS kernel_names)
             set(SOURCE_FILE ${kernel_folder}/${kernel}.cu)

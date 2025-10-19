@@ -41,7 +41,7 @@ namespace cuda {
         NormalizeAndResize(NormalizeAndResize&& other) = default;
         int run(
             const void* eglImage,
-            supreme::cuda::DeviceBuffer& output,
+            cuda::DeviceBuffer& output,
             ParamsNormalizeAndResize& params,
             CUstream& cuStream
         );

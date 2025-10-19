@@ -1,15 +1,14 @@
 #include "device_manager.h"
-#include "error_checking.h"
+#include "error_handling.h"
 #include <cassert>
 #include <fstream>
 #include "spdlog/spdlog.h"
 
-using namespace supreme;
-using namespace supreme::cuda;
+using namespace cuda;
 
-CUstream supreme::cuda::createCudaStreamOrExit() {
+CUstream cuda::createCudaStreamOrExit() {
     CUstream stream;
-    CUresult cudaError = cuStreamCreate(&stream, 0);
+    CUresult cudaError = cuStreamCreate(&stream, CU_STREAM_NON_BLOCKING);
     if (cudaError != CUDA_SUCCESS) {
         spdlog::error("Could not create CUDA stream createCudaStreamHelper");
         exit (-1);
@@ -19,34 +18,111 @@ CUstream supreme::cuda::createCudaStreamOrExit() {
 
 // Using Rai class to map the resourcess, because if the previous resource is not unmapped(in case of an error, for example), all the following maps will
 // throw an error. (CUDA_ERROR_INVALID_VALUE)
-EglCudaInteropRaii::~EglCudaInteropRaii() { freeMem(); }
+EglCudaInteropRaii::~EglCudaInteropRaii() {
+    freeMem();
+}
+
 int EglCudaInteropRaii::init(const void* eglImage) {
     int result = freeMem();
-    SUPREME_CHECK(SupremeErrorType::DEFAULT, result, "Could not free memory");
-    Device& device = supreme::cuda::getDevice(0);
+    RETURN_IF_ERROR(ErrorType::DEFAULT, result, "Could not free memory");
+    Device& device = cuda::getDevice(0);
     result = device.makeCurrent();
-    SUPREME_CHECK(SupremeErrorType::DEFAULT, result, "Could not make current in EglCudaInteropRaii");
+    RETURN_IF_ERROR(ErrorType::DEFAULT, result, "Could not make current in EglCudaInteropRaii");
     CUresult cudaStatus = cuGraphicsEGLRegisterImage(&pResource, (EGLImageKHR)eglImage, CU_GRAPHICS_MAP_RESOURCE_FLAGS_NONE);
-    SUPREME_CHECK(SupremeErrorType::CUDA, cudaStatus, "cuGraphicsEGLRegisterImage");
+    RETURN_IF_ERROR(ErrorType::CUDA, cudaStatus, "cuGraphicsEGLRegisterImage");
 
     cudaStatus = cuGraphicsResourceGetMappedEglFrame(&eglFrame, pResource, 0, 0);
-    SUPREME_CHECK(SupremeErrorType::CUDA, cudaStatus, "cuGraphicsResourceGetMappedEglFrame");
+    RETURN_IF_ERROR(ErrorType::CUDA, cudaStatus, "cuGraphicsResourceGetMappedEglFrame");
 
     pitch = eglFrame.pitch;
     size_t size;
     cudaStatus = cuGraphicsResourceGetMappedPointer(&devicePtr, &size, pResource);
-    SUPREME_CHECK(SupremeErrorType::CUDA, cudaStatus, "cuGraphicsResourceGetMappedPointer");
-    return SUPREME_SUCCESS;
+    RETURN_IF_ERROR(ErrorType::CUDA, cudaStatus, "cuGraphicsResourceGetMappedPointer");
+    return EC_SUCCESS;
 }
 
 int EglCudaInteropRaii::freeMem() {
     if (pResource == nullptr) {
-        return SUPREME_SUCCESS;
+        return EC_SUCCESS;
     }
     CUresult cudaStatus = cuGraphicsUnregisterResource(pResource);
-    SUPREME_CHECK(SupremeErrorType::CUDA, cudaStatus, "cuGraphicsUnregisterResource");
+    RETURN_IF_ERROR(ErrorType::CUDA, cudaStatus, "cuGraphicsUnregisterResource");
     pResource = nullptr;
-    return SUPREME_SUCCESS;
+    return EC_SUCCESS;
+}
+
+int NvmmEglResourceRaii::init(
+    void* eglImage,
+    ArrayViewType type
+) {
+    freeMem();
+    this->type = type;
+    CUresult st = cuGraphicsEGLRegisterImage(&res, (EGLImageKHR)eglImage, CU_GRAPHICS_MAP_RESOURCE_FLAGS_READ_ONLY);
+    RETURN_IF_ERROR(ErrorType::CUDA, st, "cuGraphicsEGLRegisterImage");
+
+    st = cuGraphicsResourceGetMappedEglFrame(&egl, res, 0, 0);
+    RETURN_IF_ERROR(ErrorType::CUDA, st, "cuGraphicsResourceGetMappedEglFrame");
+
+    planes = egl.planeCount;
+
+    arrayView.arrayObj = egl.frame.pArray[0];
+    if (type == ArrayViewType::TEXTURE) {
+        CUDA_RESOURCE_DESC ry{};
+        ry.resType = CU_RESOURCE_TYPE_ARRAY;
+        ry.res.array.hArray = egl.frame.pArray[0];
+
+        CUDA_TEXTURE_DESC ty{};
+        ty.addressMode[0] = CU_TR_ADDRESS_MODE_CLAMP;
+        ty.addressMode[1] = CU_TR_ADDRESS_MODE_CLAMP;
+        ty.filterMode = CU_TR_FILTER_MODE_POINT;
+        ty.flags = CU_TRSF_READ_AS_INTEGER;
+
+        st = cuTexObjectCreate(&arrayView.texObj, &ry, &ty, nullptr);
+        RETURN_IF_ERROR(ErrorType::CUDA, st, "cuTexObjectCreate(y)");
+    } else {
+        CUDA_RESOURCE_DESC rd{};
+        rd.resType = CU_RESOURCE_TYPE_ARRAY;
+
+        rd.res.array.hArray = arrayView.arrayObj;
+        st = cuSurfObjectCreate(&arrayView.surfObj, &rd);
+        RETURN_IF_ERROR(ErrorType::CUDA, st, "cuSurfObjectCreate(y)");
+    }
+
+    return EC_SUCCESS;
+}
+
+[[nodiscard]] int NvmmEglResourceRaii::freeMem() {
+    if (type == ArrayViewType::NONE) {
+        return EC_SUCCESS;
+    }
+    if (type == ArrayViewType::TEXTURE) {
+        CUresult st = cuTexObjectDestroy(arrayView.texObj);
+        RETURN_IF_ERROR(ErrorType::CUDA, st, "cuTexObjectDestroy(ySurf)");
+        arrayView.texObj = 0;
+    } else if (type == ArrayViewType::SURFACE) {
+        CUresult st = cuSurfObjectDestroy(arrayView.surfObj);
+        RETURN_IF_ERROR(ErrorType::CUDA, st, "cuSurfObjectDestroy(ySurf)");
+        arrayView.surfObj = 0;
+    }
+
+    if (res) {
+        CUresult st = cuGraphicsUnregisterResource(res);
+        RETURN_IF_ERROR(ErrorType::CUDA, st, "cuGraphicsUnregisterResource");
+        res = nullptr;
+    }
+
+    std::memset(&egl, 0, sizeof(egl));
+    planes = 0;
+    type = ArrayViewType::NONE;
+
+    return EC_SUCCESS;
+}
+
+NvmmEglResourceRaii::~NvmmEglResourceRaii() {
+    int result = freeMem();
+    if (result != EC_SUCCESS) {
+        spdlog::error("Could not free NvmmEglResourceRaii resources in destructor");
+    }
 }
 
 DeviceManager::DeviceManager() : initialized(0), numDevices(0) {}
@@ -58,7 +134,7 @@ DeviceManager& DeviceManager::getInstance(int emulation) {
     return instance;
 }
 
-Device& supreme::cuda::getDevice(int device) {
+Device& cuda::getDevice(int device) {
     DeviceManager &devman = DeviceManager::getInstance();
     if (devman.getDeviceCount() == 0) {
         throw std::runtime_error("No cuda devices");
@@ -66,21 +142,21 @@ Device& supreme::cuda::getDevice(int device) {
     return devman.getDevice(device);
 }
 
-int DeviceManager::init(int emulation) {
+[[nodiscard]] int DeviceManager::init(int emulation) {
     //Nothing to do if already initialized.
     if (initialized) {
-        return SUPREME_SUCCESS;
+        return EC_SUCCESS;
     }
     std::lock_guard<std::mutex> lck (mtx);
     if (initialized) {
-        return SUPREME_SUCCESS;
+        return EC_SUCCESS;
     }
 
     CUresult err = cuInit(0);
-    SUPREME_CHECK(SupremeErrorType::CUDA, err, "cuInit");
+    RETURN_IF_ERROR(ErrorType::CUDA, err, "cuInit");
 
     err = cuDeviceGetCount(&numDevices);
-    SUPREME_CHECK(SupremeErrorType::CUDA, err, "cuDeviceGetCount");
+    RETURN_IF_ERROR(ErrorType::CUDA, err, "cuDeviceGetCount");
 
     devices.reserve(numDevices);
     for (int i = 0; i < numDevices; i++) {
@@ -88,10 +164,10 @@ int DeviceManager::init(int emulation) {
         devices.emplace_back(std::move(device));
         Device& devInfo = devices[i];
         int defError = getDeviceInfo(i, devInfo);
-        SUPREME_CHECK(SupremeErrorType::DEFAULT, defError, "getDeviceInfo failed");
+        RETURN_IF_ERROR(ErrorType::DEFAULT, defError, "getDeviceInfo failed");
     }
     initialized = 1;
-    return SUPREME_SUCCESS;
+    return EC_SUCCESS;
 }
 
 int DeviceManager::getDeviceInfo(int deviceIndex, Device &devInfo) {
@@ -100,23 +176,23 @@ int DeviceManager::getDeviceInfo(int deviceIndex, Device &devInfo) {
     devInfo.params.devId = deviceIndex;
     CUdevice device = 0;
     err = cuDeviceGet(&device, deviceIndex);
-    SUPREME_CHECK(SupremeErrorType::CUDA, err, "cuDeviceGet");
+    RETURN_IF_ERROR(ErrorType::CUDA, err, "cuDeviceGet");
     devInfo.handle = device;
 
     char pciBusId[256];
     err = cuDeviceGetPCIBusId(pciBusId, 256, device);
-    SUPREME_CHECK(SupremeErrorType::CUDA, err, "cuDeviceGetPCIBusId");
+    RETURN_IF_ERROR(ErrorType::CUDA, err, "cuDeviceGetPCIBusId");
 
     devInfo.params.pciBusId = std::string(pciBusId);
 
     char name[256];
     err = cuDeviceGetName(name, 256, device);
-    SUPREME_CHECK(SupremeErrorType::CUDA, err, "cuDeviceGetName");
+    RETURN_IF_ERROR(ErrorType::CUDA, err, "cuDeviceGetName");
     devInfo.params.name = std::string(name);
 
     CUdevprop prop;
     err = cuDeviceGetProperties(&prop, device);
-    SUPREME_CHECK(SupremeErrorType::CUDA, err, "cuDeviceGetProperties");
+    RETURN_IF_ERROR(ErrorType::CUDA, err, "cuDeviceGetProperties");
 
     devInfo.params.maxThreadsPerBlock = prop.maxThreadsPerBlock;
     devInfo.params.sharedMemPerBlock = prop.sharedMemPerBlock;
@@ -128,50 +204,50 @@ int DeviceManager::getDeviceInfo(int deviceIndex, Device &devInfo) {
 
     attrib = CUdevice_attribute::CU_DEVICE_ATTRIBUTE_COMPUTE_CAPABILITY_MAJOR;
     err = cuDeviceGetAttribute(&value, attrib, device);
-    SUPREME_CHECK(SupremeErrorType::CUDA, err, "cuDeviceGetAttribute #1");
+    RETURN_IF_ERROR(ErrorType::CUDA, err, "cuDeviceGetAttribute #1");
     devInfo.params.ccmajor = value;
 
     attrib = CUdevice_attribute::CU_DEVICE_ATTRIBUTE_COMPUTE_CAPABILITY_MINOR;
     err = cuDeviceGetAttribute(&value, attrib, device);
-    SUPREME_CHECK(SupremeErrorType::CUDA, err, "cuDeviceGetAttribute #2");
+    RETURN_IF_ERROR(ErrorType::CUDA, err, "cuDeviceGetAttribute #2");
 
     devInfo.params.ccminor = value;
 
     attrib = CUdevice_attribute::CU_DEVICE_ATTRIBUTE_MAX_THREADS_PER_MULTIPROCESSOR;
     err = cuDeviceGetAttribute(&value, attrib, device);
-    SUPREME_CHECK(SupremeErrorType::CUDA, err, "cuDeviceGetAttribute #3");
+    RETURN_IF_ERROR(ErrorType::CUDA, err, "cuDeviceGetAttribute #3");
 
     devInfo.params.maxThreadsPerMP = value;
 
     attrib = CUdevice_attribute::CU_DEVICE_ATTRIBUTE_MULTIPROCESSOR_COUNT;
     err = cuDeviceGetAttribute(&value, attrib, device);
-    SUPREME_CHECK(SupremeErrorType::CUDA, err, "cuDeviceGetAttribute #4");
+    RETURN_IF_ERROR(ErrorType::CUDA, err, "cuDeviceGetAttribute #4");
 
     devInfo.params.multiProcessorCount = value;
 
     attrib = CUdevice_attribute::CU_DEVICE_ATTRIBUTE_PCI_BUS_ID;
     err = cuDeviceGetAttribute(&value, attrib, device);
-    SUPREME_CHECK(SupremeErrorType::CUDA, err, "cuDeviceGetAttribute #5");
+    RETURN_IF_ERROR(ErrorType::CUDA, err, "cuDeviceGetAttribute #5");
 
     devInfo.params.busId = value;
 
     attrib = CUdevice_attribute::CU_DEVICE_ATTRIBUTE_TCC_DRIVER;
     err = cuDeviceGetAttribute(&value, attrib, device);
-    SUPREME_CHECK(SupremeErrorType::CUDA, err, "cuDeviceGetAttribute #6");
+    RETURN_IF_ERROR(ErrorType::CUDA, err, "cuDeviceGetAttribute #6");
     devInfo.params.tccMode = value;
 
     size_t bytes;
     err = cuDeviceTotalMem(&bytes, device);
-    SUPREME_CHECK(SupremeErrorType::CUDA, err, "cuDeviceTotalMem");
+    RETURN_IF_ERROR(ErrorType::CUDA, err, "cuDeviceTotalMem");
 
     devInfo.params.memory = bytes;
 
     CUcontext ctx = nullptr;
     err = cuDevicePrimaryCtxRetain(&ctx, device);
-    SUPREME_CHECK(SupremeErrorType::CUDA, err, "cuDevicePrimaryCtxRetain");
+    RETURN_IF_ERROR(ErrorType::CUDA, err, "cuDevicePrimaryCtxRetain");
 
     devInfo.context = ctx;
-    return SUPREME_SUCCESS;
+    return EC_SUCCESS;
 }
 
 Device& DeviceManager::getDevice(int index) {
@@ -182,34 +258,34 @@ int DeviceManager::deinit() {
     devices.clear();
     initialized = 0;
     numDevices = 0;
-    return SUPREME_SUCCESS;
+    return EC_SUCCESS;
 }
 
 int Device::makeCurrent() {
     CUcontext currentCtx = nullptr;
     if (context == nullptr) {
         CUresult err = cuDevicePrimaryCtxRetain(&context, handle);
-        SUPREME_CHECK(SupremeErrorType::CUDA, err, "cuDevicePrimaryCtxRetain");
+        RETURN_IF_ERROR(ErrorType::CUDA, err, "cuDevicePrimaryCtxRetain");
     }
 
     CUresult err = cuCtxGetCurrent(&currentCtx);
-    SUPREME_CHECK(SupremeErrorType::CUDA, err, "cuCtxGetCurrent");
+    RETURN_IF_ERROR(ErrorType::CUDA, err, "cuCtxGetCurrent");
 
     if (currentCtx == context) {
-        return SUPREME_SUCCESS;
+        return EC_SUCCESS;
     }
 
     err = cuCtxSetCurrent(context);
-    SUPREME_CHECK(SupremeErrorType::CUDA, err, "cuCtxSetCurrent");
-    return SUPREME_SUCCESS;
+    RETURN_IF_ERROR(ErrorType::CUDA, err, "cuCtxSetCurrent");
+    return EC_SUCCESS;
 }
 
 bool fileExists(const std::string& filename) {
-	std::fstream file(filename);
-	if (!file.is_open()) {
-		return false;
-	}
-	return true;
+    std::fstream file(filename);
+    if (!file.is_open()) {
+        return false;
+    }
+    return true;
 }
 
 int DeviceProgram::init(
@@ -218,7 +294,7 @@ int DeviceProgram::init(
     const char* funcitonName
 ) {
     int result = device.makeCurrent();
-    SUPREME_CHECK(SupremeErrorType::DEFAULT, result, "could not make current in device init");
+    RETURN_IF_ERROR(ErrorType::DEFAULT, result, "could not make current in device init");
     return setFunction(filename, funcitonName);
 }
 
@@ -235,10 +311,10 @@ int DeviceProgram::setFunction(
         return CUDA_ERROR_INVALID_PTX;
     }
     CUresult cudaStatus = cuModuleLoad(&getProgram(), filename);
-    SUPREME_CHECK(SupremeErrorType::CUDA, cudaStatus, "cuModuleLoad");
+    RETURN_IF_ERROR(ErrorType::CUDA, cudaStatus, "cuModuleLoad");
 
     cudaStatus = cuModuleGetFunction(&getFunction(), getProgram(), funcitonName);
-    SUPREME_CHECK(SupremeErrorType::CUDA, cudaStatus, "cuModuleGetFunction");
+    RETURN_IF_ERROR(ErrorType::CUDA, cudaStatus, "cuModuleGetFunction");
 	return cudaStatus;
 }
 
@@ -276,10 +352,10 @@ const std::string Device::getInfo() const {
 int DeviceProgram::freeMem() {
     if (program) {
         // CUresult res = cuModuleUnload(program);
-        // SUPREME_CHECK(SupremeErrorType::CUDA, res, "cuModuleUnload");
+        // RETURN_IF_ERROR(ErrorType::CUDA, res, "cuModuleUnload");
         // program = nullptr;
     }
-    return SUPREME_SUCCESS;
+    return EC_SUCCESS;
 }
 
 void Device::freeMem() {
